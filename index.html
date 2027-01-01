@@ -231,7 +231,7 @@ body{background:var(--negro);color:var(--blanco);font-family:var(--fuente-cuerpo
 <script>
 const DASH_COLORS=['#d32f2f','#378ADD','#1D9E75','#f5c400','#D85A30','#D4537E','#7F77DD','#639922','#E05E2A','#17a2b8'];
 const MESES=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-const TOTAL_PERSONAL=84;
+const TOTAL_PERSONAL=85;
 const chartInstances={};
 
 const CODIGOS_GENERAL={'01':'Incendio','02':'Auxilio','03':'Especiales','04':'Desastres','05':'Colaboración','06':'Guardias','07':'Comando','08':'Técnico','09':'Ceremonial','10':'Quím. Peligrosos','11':'Forestal','99':'Otros'};
@@ -249,12 +249,37 @@ const db=firebase.firestore();
 let todosServicios=[];
 // serviciosFiltrados = deduplicados por número, para métricas/gráficos
 let serviciosFiltrados=[];
+// ── NUMERACIÓN POR AÑO ──
+// Desde 2027 la numeración arranca en 1 cada año: el rango y los faltantes se calculan año por año.
+function anioDe(s){
+  let a=null;
+  if(s.msg){const m=s.msg.match(/Fecha[^0-9]+\d{2}\/\d{2}\/(\d{4})/);if(m)a=m[1];}
+  if(!a&&s.ts){const m=String(s.ts).match(/\d{2}\/\d{2}\/(\d{4})/);if(m)a=m[1];}
+  return a||'s/a';
+}
+function claveServicio(s){return s.num?anioDe(s)+'-'+s.num:String(s.id);}
+function ordenServicio(s){
+  const fd=((s.msg||'').match(/Fecha[^0-9]+(\d{2})\/(\d{2})\/(\d{4})/)||String(s.ts||'').match(/(\d{2})\/(\d{2})\/(\d{4})/));
+  if(!fd) return s.id||0;
+  const hm=((s.msg||'').match(/Hora[^0-9]+(\d{1,2}):(\d{2})/)||String(s.ts||'').match(/(\d{1,2}):(\d{2})/))||[0,0,0];
+  return new Date(+fd[3],+fd[2]-1,+fd[1],+hm[1],+hm[2]).getTime();
+}
+function analizarNumeracion(sv){
+  const porAnio={};
+  sv.forEach(s=>{const n=Number(s.num);if(n&&!isNaN(n)){const a=anioDe(s);(porAnio[a]=porAnio[a]||new Set()).add(n);}});
+  return Object.keys(porAnio).sort().map(a=>{
+    const set=porAnio[a],arr=[...set].sort((x,y)=>x-y),faltan=[];
+    for(let i=arr[0];i<=arr[arr.length-1];i++){if(!set.has(i))faltan.push(i);}
+    return {anio:a,min:arr[0],max:arr[arr.length-1],cant:arr.length,faltan};
+  });
+}
+
 // todosRegistros = sin deduplicar, para historial y móviles agrupados
 let todosRegistrosFiltrados=[];
 
 db.collection('servicios').orderBy('id','desc').onSnapshot(snapshot=>{
   todosServicios=snapshot.docs.map(d=>({...d.data(),_docId:d.id}));
-  todosServicios.sort((a,b)=>(b.num||0)-(a.num||0));
+  todosServicios.sort((a,b)=>(ordenServicio(b)-ordenServicio(a))||((b.num||0)-(a.num||0)));
   document.getElementById('loading').style.display='none';
   document.getElementById('sync-dot').style.background='#1D9E75';
   document.getElementById('sync-label').textContent='EN VIVO';
@@ -313,7 +338,7 @@ function aplicarFiltros(){
   // Deduplicar por número — para métricas y gráficos
   const vistos=new Set();
   serviciosFiltrados=todosRegistrosFiltrados.filter(s=>{
-    const key=s.num?String(s.num):String(s.id);
+    const key=claveServicio(s);
     if(vistos.has(key)) return false;
     vistos.add(key); return true;
   });
@@ -421,11 +446,13 @@ function renderTodo(){
     }
   });
 
-  // Total real por rango de números
-  const nums=sv.map(s=>s.num).filter(n=>n&&!isNaN(n)).map(Number).sort((a,b)=>a-b);
-  const primerNum=nums.length?nums[0]:null;
-  const ultimoNum=nums.length?nums[nums.length-1]:null;
-  const totalReal=(!hayFiltroTemporal&&primerNum&&ultimoNum)?ultimoNum-primerNum+1:total;
+  // Total real por rango de números (año por año)
+  const numInfo=analizarNumeracion(sv);
+  const cantNums=numInfo.reduce((x,i)=>x+i.cant,0);
+  const ultInfo=numInfo.length?numInfo[numInfo.length-1]:null;
+  const primerNum=ultInfo?ultInfo.min:null;
+  const ultimoNum=ultInfo?ultInfo.max:null;
+  const totalReal=(!hayFiltroTemporal&&numInfo.length)?numInfo.reduce((x,i)=>x+(i.max-i.min+1),0)+(total-cantNums):total;
   const cantFaltantes=totalReal-total;
 
   // Promedio por día
@@ -555,7 +582,7 @@ function renderTodo(){
   const mcMap={'1 móvil':0,'2 móviles':0,'3+ móviles':0};
   const movAgrup={};
   todosRegistrosFiltrados.forEach(s=>{
-    const key=s.num?String(s.num):String(s.id);
+    const key=claveServicio(s);
     if(!movAgrup[key]) movAgrup[key]=new Set();
     (s.moviles||[]).forEach(m=>{
       if(!m||!m.trim()||m==='—') return;
@@ -642,13 +669,14 @@ function renderTodo(){
     faltantesCard.style.display='none';
   } else {
     faltantesCard.style.display='';
-    if(nums.length>=2){
-      const faltantes=[];
-      for(let i=primerNum;i<=ultimoNum;i++){if(!nums.includes(i))faltantes.push(i);}
-      fcEl.textContent=`${faltantes.length} FALTANTES (${primerNum}–${ultimoNum})`;
-      flEl.innerHTML=faltantes.length===0
+    if(cantNums>=2){
+      const totalFalt=numInfo.reduce((x,i)=>x+i.faltan.length,0);
+      const rangos=numInfo.map(i=>numInfo.length>1?`${i.anio}: ${i.min}–${i.max}`:`${i.min}–${i.max}`).join(' · ');
+      fcEl.textContent=`${totalFalt} FALTANTES (${rangos})`;
+      const chip=n=>`<span style="background:var(--gris-oscuro);border:1px solid var(--rojo);border-radius:3px;padding:4px 10px;font-family:var(--fuente-mono);font-size:13px;color:var(--rojo);">${n}</span>`;
+      flEl.innerHTML=totalFalt===0
         ?'<div style="font-family:var(--fuente-mono);font-size:12px;color:#1D9E75;letter-spacing:1px;">✓ NINGÚN SERVICIO FALTANTE EN EL RANGO</div>'
-        :`<div style="display:flex;flex-wrap:wrap;gap:8px;">${faltantes.map(n=>`<span style="background:var(--gris-oscuro);border:1px solid var(--rojo);border-radius:3px;padding:4px 10px;font-family:var(--fuente-mono);font-size:13px;color:var(--rojo);">${n}</span>`).join('')}</div>`;
+        :numInfo.filter(i=>i.faltan.length).map(i=>(numInfo.length>1?`<div style="font-family:var(--fuente-mono);font-size:11px;color:var(--gris-texto);letter-spacing:1px;margin:10px 0 6px;">${i.anio}</div>`:'')+`<div style="display:flex;flex-wrap:wrap;gap:8px;">${i.faltan.map(chip).join('')}</div>`).join('');
     } else {
       fcEl.textContent='SIN DATOS';
       flEl.innerHTML='<div style="font-family:var(--fuente-mono);font-size:12px;color:var(--gris-texto);">Cargá más servicios para ver faltantes.</div>';
