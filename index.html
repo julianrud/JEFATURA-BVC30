@@ -22,6 +22,16 @@ body{background:var(--negro);color:var(--blanco);font-family:var(--fuente-cuerpo
 .sync-label{font-family:var(--fuente-mono);font-size:10px;color:var(--gris-texto);letter-spacing:1px;}
 .accion-btn{background:transparent;border:1px solid var(--gris-borde);color:var(--gris-texto);border-radius:3px;padding:6px 14px;font-family:var(--fuente-mono);font-size:11px;cursor:pointer;transition:all 0.2s;letter-spacing:1px;}
 .accion-btn:hover{border-color:var(--amarillo);color:var(--amarillo);}
+.dup-fondo{display:none;position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:500;align-items:center;justify-content:center;padding:20px;}
+.dup-fondo.abierto{display:flex;}
+.dup-caja{background:var(--gris-oscuro);border:1px solid var(--gris-borde);border-radius:6px;width:100%;max-width:760px;max-height:88vh;display:flex;flex-direction:column;}
+.dup-head{padding:16px 20px;border-bottom:1px solid var(--gris-borde);font-family:var(--fuente-titulo);font-size:20px;letter-spacing:3px;color:var(--amarillo);}
+.dup-body{padding:16px 20px;overflow-y:auto;font-family:var(--fuente-mono);font-size:12px;line-height:1.7;}
+.dup-foot{padding:14px 20px;border-top:1px solid var(--gris-borde);display:flex;gap:10px;justify-content:flex-end;}
+.dup-item{border-bottom:1px solid var(--gris-borde);padding:8px 0;}
+.dup-item b{color:var(--amarillo);}
+.dup-btn-borrar{background:var(--rojo);border:none;color:#fff;border-radius:3px;padding:8px 18px;font-family:var(--fuente-mono);font-size:12px;cursor:pointer;letter-spacing:1px;}
+.dup-btn-borrar:disabled{background:#333;color:#666;cursor:not-allowed;}
 .filtros{background:var(--gris-oscuro);border-bottom:1px solid var(--gris-borde);padding:12px 32px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;}
 .filtro-label{font-family:var(--fuente-mono);font-size:10px;color:var(--gris-texto);letter-spacing:1px;margin-right:4px;}
 .filtro-select,.filtro-input{background:var(--gris-medio);border:1px solid var(--gris-borde);color:var(--blanco);border-radius:3px;padding:6px 10px;font-family:var(--fuente-mono);font-size:12px;outline:none;cursor:pointer;transition:border-color 0.2s;}
@@ -114,6 +124,7 @@ body{background:var(--negro);color:var(--blanco);font-family:var(--fuente-cuerpo
       <div class="sync-dot" id="sync-dot"></div>
       <div class="sync-label" id="sync-label">CONECTANDO</div>
     </div>
+    <button class="accion-btn" onclick="abrirDuplicados()">🧹 DUPLICADOS</button>
     <button class="accion-btn" onclick="exportarCSV()">⬇ EXPORTAR CSV</button>
   </div>
 </div>
@@ -398,7 +409,8 @@ function resetFiltros(){
 function renderTodo(){
   const sv=serviciosFiltrados;
   const total=sv.length;
-  const hayFiltroTemporal=document.getElementById('filtro-mes').value||document.getElementById('filtro-anio').value||document.getElementById('filtro-movil').value||document.getElementById('filtro-tipo').value||document.getElementById('filtro-busqueda').value;
+  // El filtro de año solo NO oculta los faltantes: la numeración es por año, así que se calculan para ese año.
+  const hayFiltroTemporal=document.getElementById('filtro-mes').value||document.getElementById('filtro-movil').value||document.getElementById('filtro-tipo').value||document.getElementById('filtro-busqueda').value;
 
   const tipoMap={},movilMap={},integranteMap={},mensualMap={},semanaCount=[0,0,0,0,0,0,0],semanaDias={};
 
@@ -717,6 +729,63 @@ function renderTodo(){
   }).join(''):'<tr><td colspan="7" class="empty">SIN SERVICIOS</td></tr>';
 }
 
+
+// ── DUPLICADOS ──
+// Duplicado = TODO igual: número, fecha y hora, tipo, lugar, móviles, personal, folio y libro.
+// Mismo número con otros móviles / otro personal / otro lugar NO es duplicado (servicio complejo).
+let dupCopias=[];
+function firmaServicio(s){
+  const n=t=>String(t==null?'':t).replace(/\s+/g,' ').trim();
+  const o=a=>JSON.stringify([...(a||[])].map(n).sort());
+  return JSON.stringify([s.num||null,n(s.msg),n(s.tipo),n(s.ts),n(s.cargo),n(s.chofer),o(s.moviles),o(s.componentes)]);
+}
+function abrirDuplicados(){
+  const grupos={};
+  todosServicios.forEach(s=>{(grupos[firmaServicio(s)]=grupos[firmaServicio(s)]||[]).push(s);});
+  const repetidos=Object.values(grupos).filter(g=>g.length>1);
+  dupCopias=[];
+  const body=document.getElementById('dup-body');
+  if(!repetidos.length){
+    body.innerHTML='<span style="color:#1D9E75;">✓ No hay servicios duplicados.</span>';
+    document.getElementById('dup-btn-borrar').disabled=true;
+  } else {
+    repetidos.sort((a,b)=>ordenServicio(b[0])-ordenServicio(a[0]));
+    let html='<div style="color:var(--gris-texto);margin-bottom:10px;">Se conserva la primera copia cargada de cada grupo y se borran las demás.</div>';
+    repetidos.forEach(g=>{
+      g.sort((a,b)=>(typeof a.id==='number'?a.id:0)-(typeof b.id==='number'?b.id:0));
+      const s=g[0];
+      const lugar=((s.msg||'').match(/Lugar:\**\s*(.+)/)||[])[1]||'—';
+      html+=`<div class="dup-item">N° <b>${s.num||'—'}</b> · ${s.ts||'—'} · ${s.tipo||'—'} · ${(s.moviles||[]).join(', ')}<br><span style="color:var(--gris-texto);">${lugar} — ${g.length} copias, se borran ${g.length-1}</span></div>`;
+      g.slice(1).forEach(x=>dupCopias.push(x._docId));
+    });
+    html+=`<div style="margin-top:12px;color:var(--amarillo);">Total a borrar: ${dupCopias.length} copias en ${repetidos.length} grupos.</div>`;
+    body.innerHTML=html;
+    document.getElementById('dup-btn-borrar').disabled=false;
+  }
+  document.getElementById('dup-fondo').classList.add('abierto');
+}
+function cerrarDuplicados(){document.getElementById('dup-fondo').classList.remove('abierto');}
+async function borrarDuplicados(){
+  if(!dupCopias.length) return;
+  const clave=prompt('Ingresá la clave de seguridad:');
+  if(clave!=='BVC2026'){alert('Clave incorrecta. No se borró nada.');return;}
+  const btn=document.getElementById('dup-btn-borrar');
+  btn.disabled=true;
+  const body=document.getElementById('dup-body');
+  body.innerHTML='⏳ Borrando '+dupCopias.length+' copias...';
+  try{
+    for(let i=0;i<dupCopias.length;i+=400){
+      const batch=db.batch();
+      dupCopias.slice(i,i+400).forEach(id=>batch.delete(db.collection('servicios').doc(id)));
+      await batch.commit();
+    }
+    body.innerHTML='<span style="color:#1D9E75;">✅ Listo. '+dupCopias.length+' copias borradas. El panel se actualiza solo.</span>';
+    dupCopias=[];
+  }catch(e){
+    body.innerHTML='<span style="color:#d32f2f;">❌ Error: '+e.message+'</span>';
+  }
+}
+
 function exportarCSV(){
   const rows=[['N°','Fecha','Tipo','A cargo','Chofer','Móviles']];
   todosRegistrosFiltrados.forEach(s=>{
@@ -729,5 +798,15 @@ function exportarCSV(){
   a.click();
 }
 </script>
+<div class="dup-fondo" id="dup-fondo">
+  <div class="dup-caja">
+    <div class="dup-head">🧹 SERVICIOS DUPLICADOS</div>
+    <div class="dup-body" id="dup-body"></div>
+    <div class="dup-foot">
+      <button class="accion-btn" onclick="cerrarDuplicados()">CERRAR</button>
+      <button class="dup-btn-borrar" id="dup-btn-borrar" onclick="borrarDuplicados()" disabled>🗑 BORRAR COPIAS</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
