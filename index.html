@@ -475,38 +475,8 @@ function renderTodo(){
   // Promedio por día
   const diasConServicio=new Set(sv.map(s=>getFechaServicio(s)).filter(Boolean).map(f=>f.split('/').join('-')));
   const fechasArr=[...diasConServicio].map(f=>{const[d,m,a]=f.split('-').map(Number);return new Date(a,m-1,d);});
-  let promedioReal='—';
-  const filtroMesVal=document.getElementById('filtro-mes').value; // nombre: "Agosto"
-  const filtroAnioVal=document.getElementById('filtro-anio').value; // string: "2026"
-  const mesIdx=filtroMesVal?MESES.indexOf(filtroMesVal):-1; // 0-based, -1 si no hay
-  const hoy=new Date(); hoy.setHours(0,0,0,0);
-  if(mesIdx>=0){
-    // Con filtro de mes: usar días transcurridos si es mes actual, o días del mes si es pasado
-    const anioRef=filtroAnioVal?parseInt(filtroAnioVal):hoy.getFullYear();
-    const esMesActual=(anioRef===hoy.getFullYear()&&mesIdx===hoy.getMonth());
-    let diasPeriodo;
-    if(esMesActual){
-      diasPeriodo=hoy.getDate(); // días transcurridos hasta hoy
-    } else {
-      diasPeriodo=new Date(anioRef,mesIdx+1,0).getDate(); // días del mes completo
-    }
-    if(total>0&&diasPeriodo>0) promedioReal=(total/diasPeriodo).toFixed(1);
-  } else if(filtroAnioVal&&mesIdx<0){
-    // Solo año: días transcurridos del año hasta hoy (o hasta 31/12 si es año pasado)
-    const anio=parseInt(filtroAnioVal);
-    const inicioAnio=new Date(anio,0,1);
-    const finEfectivo=hoy.getFullYear()===anio?hoy:new Date(anio,11,31);
-    const diasAnio=Math.round((finEfectivo-inicioAnio)/(1000*60*60*24))+1;
-    if(total>0&&diasAnio>0) promedioReal=(total/diasAnio).toFixed(1);
-  } else if(fechasArr.length>=2){
-    // Sin filtro: días desde el primer servicio hasta hoy
-    const timestamps=fechasArr.map(f=>f.getTime());
-    const minF=new Date(Math.min.apply(null,timestamps));
-    const dias=Math.round((hoy-minF)/(1000*60*60*24))+1;
-    if(dias>0) promedioReal=(total/dias).toFixed(1);
-  } else if(fechasArr.length===1){
-    promedioReal=total;
-  }
+  // Promedio por día: servicios registrados ÷ días en que hubo al menos un servicio
+  const promedioReal=(total>0&&diasConServicio.size>0)?(total/diasConServicio.size).toFixed(1):'—';
 
   // MÉTRICAS
   document.getElementById('metricas-grid').innerHTML=[
@@ -516,7 +486,7 @@ function renderTodo(){
     {label:'Móviles activos',val:Object.keys(movilMap).length,cls:'azul',sub:'en servicios',col:'m-azul'},
     {label:'Integrantes activos',val:`${Object.keys(integranteMap).length}/${TOTAL_PERSONAL}`,cls:'violeta',sub:`${Math.round(Object.keys(integranteMap).length/TOTAL_PERSONAL*100)}% del padrón participó`,col:'m-violeta'},
     {label:'Días con servicio',val:diasConServicio.size,cls:'verde',sub:'días con al menos 1 servicio',col:'m-verde'},
-    {label:'Promedio por día',val:promedioReal,cls:'azul',sub:'servicios por día del período',col:'m-azul'},
+    {label:'Promedio por día',val:promedioReal,cls:'azul',sub:'servicios por día con servicio',col:'m-azul'},
   ].map(c=>`<div class="metrica ${c.col}"><div class="m-label">${c.label}</div><div class="m-val ${c.cls}">${c.val}</div><div class="m-sub">${c.sub}</div></div>`).join('');
 
   // TORTA TIPO
