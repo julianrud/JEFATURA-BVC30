@@ -129,7 +129,7 @@ body{background:var(--negro);color:var(--blanco);font-family:var(--fuente-cuerpo
   </div>
   <div class="filtro-grupo"><span class="filtro-label">AÑO</span>
     <select class="filtro-select" id="filtro-anio" onchange="aplicarFiltros()">
-      <option value="">Todos</option><option>2024</option><option>2025</option><option>2026</option>
+      <option value="">Todos</option><option>2025</option><option>2026</option><option>2027</option>
     </select>
   </div>
   <div class="filtro-grupo"><span class="filtro-label">TIPO</span>
@@ -297,6 +297,11 @@ function poblarFiltros(){
       if(/^\d+$/.test(c)) moviles.add('Móvil '+c);
     });
   });
+  // Años: los que hay en los datos + el año en curso (así 2027 aparece solo, sin tocar el código)
+  const anios=new Set([String(new Date().getFullYear())]);
+  todosServicios.forEach(s=>{const a=anioDe(s);if(/^\d{4}$/.test(a))anios.add(a);});
+  const sa=document.getElementById('filtro-anio'),aSel=sa.value;
+  sa.innerHTML='<option value="">Todos</option>'+[...anios].sort().map(a=>`<option${a===aSel?' selected':''}>${a}</option>`).join('');
   const st=document.getElementById('filtro-tipo'),sm=document.getElementById('filtro-movil');
   const ct=st.value,cm=sm.value;
   st.innerHTML='<option value="">Todos</option>'+[...tipos].sort().map(t=>`<option${t===ct?' selected':''}>${t}</option>`).join('');
